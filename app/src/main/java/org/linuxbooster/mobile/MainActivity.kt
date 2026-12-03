@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 data class Snapshot(val total: Long, val available: Long, val battery: Float?, val charge: Int?)
 
@@ -38,6 +39,20 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             var data by remember { mutableStateOf(snapshot(this@MainActivity)) }
+            val scope = rememberCoroutineScope()
+            var rootResult by remember { mutableStateOf("Root не проверен") }
+            var busy by remember { mutableStateOf(false) }
+            var pending by remember { mutableStateOf<Int?>(null) }
+            val context = this@MainActivity
+            fun runRoot(action: suspend () -> String) {
+                if (busy) return
+                busy = true
+                scope.launch {
+                    try { rootResult = action().ifBlank { "Датчики недоступны" } }
+                    catch (e: Exception) { rootResult = e.message ?: "Ошибка Root" }
+                    finally { busy = false }
+                }
+            }
             var dark by remember { mutableStateOf(true) }
             LaunchedEffect(Unit) { while (true) { delay(1000); data = snapshot(this@MainActivity) } }
             MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
@@ -66,7 +81,26 @@ class MainActivity : ComponentActivity() {
                         Text("Android ${Build.VERSION.RELEASE} · API ${Build.VERSION.SDK_INT}")
                         Text("Логические ядра CPU: ${Runtime.getRuntime().availableProcessors()}")
                         Text("ABI: ${Build.SUPPORTED_ABIS.joinToString()}")
-                        Text("Обычный режим · оптимизация и FPS пока недоступны")
+                        Text("Root · экспериментальные функции", style = MaterialTheme.typography.titleLarge)
+                        OutlinedButton(enabled = !busy, onClick = { runRoot { RootTools.sensors() } }) { Text("Прочитать датчики и частоты") }
+                        Text("Температуры и частоты выводятся в исходных единицах ядра (обычно м°C и кГц).")
+                        Text("Разрешение · только экран 1440×2560. Изменение действует на всю систему.")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for ((width, label) in listOf(720 to "HD", 1080 to "FHD", 1440 to "QHD")) {
+                                OutlinedButton(enabled = !busy, onClick = { pending = width }) { Text(label) }
+                            }
+                        }
+                        OutlinedButton(enabled = !busy, onClick = { runRoot { RootTools.restore(context) } }) { Text("Вернуть исходное разрешение") }
+                        Text(rootResult)
+                        pending?.let { width ->
+                            AlertDialog(
+                                onDismissRequest = { pending = null },
+                                title = { Text("Изменить разрешение?") },
+                                text = { Text("Размер: ${width}×${width * 16 / 9}. Настройка сохранится после перезагрузки. Автоматического отката пока нет. При проблемах используйте ADB: adb shell wm size reset.") },
+                                confirmButton = { TextButton(onClick = { pending = null; runRoot { RootTools.change(context, width) } }) { Text("Применить") } },
+                                dismissButton = { TextButton(onClick = { pending = null }) { Text("Отмена") } }
+                            )
+                        }
                     }
                 }
             }
